@@ -55,6 +55,10 @@ static void MX_GPIO_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
+volatile uint8_t blinking_on = 1;
+volatile uint8_t current_scheme = 0;
+
+
 /* USER CODE END 0 */
 
 /**
@@ -202,43 +206,58 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 
-void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin) {
-    // If the interrupt was triggered by ANY of the expansion board buttons
-//    if(GPIO_Pin == GPIO_PIN_11 || GPIO_Pin == GPIO_PIN_15 ||
-//       GPIO_Pin == GPIO_PIN_9  || GPIO_Pin == GPIO_PIN_6  ||
-//       GPIO_Pin == GPIO_PIN_8)
-//    {
-//        HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_14);
-//    }
+// to make sure that the "press" of the button isn't random hardware jitter
+uint8_t valid_press(uint32_t *last_press, uint16_t lockout) {
+	uint32_t current_time = HAL_GetTick();
 
+	if ((current_time - *last_press) > lockout) {
+		*last_press = current_time;
+		return 1;
+	}
+	return 0;
+}
+
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin) {
 	switch (GPIO_Pin) {
 		case GPIO_PIN_11: // down
-			HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_15);
+			static uint32_t last_time_11 = 0;
+			if (valid_press(&last_time_11, 50))
+				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_15);
 			break;
+
 		case GPIO_PIN_15: // middle
-			HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_12);
-			HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_13);
-			HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_14);
-			HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_15);
+			static uint32_t last_time_15 = 0;
+			if (valid_press(&last_time_15, 50)) {
+				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_12);
+				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_13);
+				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_14);
+				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_15);
+			}
 			break;
+
 		case GPIO_PIN_9: // up
-			HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_13);
+			static uint32_t last_time_9 = 0;
+			if (valid_press(&last_time_9, 50))
+				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_13);
 			break;
 		case GPIO_PIN_6: // right
-			HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_14);
+			static uint32_t last_time_6 = 0;
+			if (valid_press(&last_time_6, 50))
+				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_14);
 			break;
 		case GPIO_PIN_8: // left
+			static uint32_t last_time_8 = 0;
+				if (valid_press(&last_time_8, 50))
 			HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_12);
 			break;
 		default:
 			break;
 	}
 
-    // If the interrupt was triggered by the User Button on the main board
-    if(GPIO_Pin == GPIO_PIN_0)
-    {
-        HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_15);
-    }
+//    if(GPIO_Pin == GPIO_PIN_0)
+//    {
+//        HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_15);
+//    }
 }
 
 /* USER CODE END 4 */
