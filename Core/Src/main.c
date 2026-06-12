@@ -55,9 +55,25 @@ static void MX_GPIO_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
-volatile uint8_t blinking_on = 1;
-volatile uint8_t current_scheme = 0;
+// these *shouldn't* need mutexes, since they're both within 32 bits, so reading/writing should be a 1-cycle operation for a 32-bit processor
+volatile uint32_t current_speed_ms = 500;
+volatile uint8_t blinking_on = 0;
 
+typedef enum {
+    SCHEME1,
+    SCHEME2,
+    SCHEME3
+} schemes_t;
+
+volatile schemes_t current_state = SCHEME1;
+volatile schemes_t next_state = SCHEME1;
+
+static uint8_t n_states = 3;
+static uint16_t speed_change = 50;
+static uint8_t min_delay = 25;
+static uint32_t max_delay = 5000;
+// not volatile, since these won't change dynamically
+// except for n_states these are arbitrary
 
 /* USER CODE END 0 */
 
@@ -96,12 +112,80 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+
+  uint32_t last_blink_time = 0;
+  uint8_t toggle_step = 0;
+  uint8_t prev_blinking_on = 0; // tracks if the system was just turned on or not
+
   while (1)
   {
-//	HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12, GPIO_PIN_SET);
-//	HAL_Delay(500);
-//	HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12, GPIO_PIN_RESET);
-//	HAL_Delay(500);
+	  // TURNING THE SYSTEM ON/OFF
+	  if (blinking_on != prev_blinking_on) {
+		  if (blinking_on == 0) {
+			  // shut everything down
+			  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12|GPIO_PIN_13|GPIO_PIN_14|GPIO_PIN_15, GPIO_PIN_RESET);
+		  } else {
+			  last_blink_time = HAL_GetTick();
+			  if (last_blink_time >= current_speed_ms) last_blink_time -= current_speed_ms; // just in case it gets the tick insanely fast the first time, or speed is initialized to something crazy big
+			  toggle_step = 0;
+		  }
+		  prev_blinking_on = blinking_on;
+	  }
+
+	  // just skip everything if it's shut down
+	  if (blinking_on == 0) continue;
+
+	  // DETECTING STATE TRANSITION
+	  if (current_state != next_state) {
+
+		  current_state = next_state; // change to new state
+
+		  // clear everything, so the new blinking scheme starts clean and nothing is left over
+		  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12|GPIO_PIN_13|GPIO_PIN_14|GPIO_PIN_15, GPIO_PIN_RESET);
+
+		  // reset the tracker and timer, so that the new blinking scheme starts instantly
+		  toggle_step = 0;
+		  last_blink_time = HAL_GetTick() - current_speed_ms; // I'm just gonna blindly assume that the tick will never be smaller than the speed at this point
+	  }
+
+	  if ((HAL_GetTick() - last_blink_time) >= current_speed_ms) {
+		  last_blink_time = HAL_GetTick(); // reset the timer
+
+		  switch (current_state)
+		  {
+			  case SCHEME1:
+				  // alternating
+				  if (toggle_step == 0) {
+					  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12|GPIO_PIN_14, GPIO_PIN_SET);
+					  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_13|GPIO_PIN_15, GPIO_PIN_RESET);
+					  toggle_step = 1;
+				  } else {
+					  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12|GPIO_PIN_14, GPIO_PIN_RESET);
+					  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_13|GPIO_PIN_15, GPIO_PIN_SET);
+					  toggle_step = 0;
+				  }
+				  break;
+
+			  case SCHEME2:
+				  // toggle all
+				  HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_12|GPIO_PIN_13|GPIO_PIN_14|GPIO_PIN_15);
+				  break;
+
+			  case SCHEME3:
+				  // moving in a loop
+				  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12|GPIO_PIN_13|GPIO_PIN_14|GPIO_PIN_15, GPIO_PIN_RESET); // Clear all
+
+				  if (toggle_step == 0) HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12, GPIO_PIN_SET);
+				  else if (toggle_step == 1) HAL_GPIO_WritePin(GPIOD, GPIO_PIN_13, GPIO_PIN_SET);
+				  else if (toggle_step == 2) HAL_GPIO_WritePin(GPIOD, GPIO_PIN_14, GPIO_PIN_SET);
+				  else if (toggle_step == 3) HAL_GPIO_WritePin(GPIOD, GPIO_PIN_15, GPIO_PIN_SET);
+
+				  toggle_step++;
+				  if (toggle_step > 3) toggle_step = 0;
+				  break;
+		  }
+	  }
+
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -221,43 +305,43 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin) {
 	switch (GPIO_Pin) {
 		case GPIO_PIN_11: // down
 			static uint32_t last_time_11 = 0;
-			if (valid_press(&last_time_11, 50))
-				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_15);
+			if (valid_press(&last_time_11, 50)) {
+				current_speed_ms += speed_change;
+				if (current_speed_ms > max_delay) current_speed_ms = max_delay;
+			}
 			break;
 
 		case GPIO_PIN_15: // middle
 			static uint32_t last_time_15 = 0;
 			if (valid_press(&last_time_15, 50)) {
-				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_12);
-				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_13);
-				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_14);
-				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_15);
+				blinking_on = (blinking_on + 1) % 2;
 			}
 			break;
 
 		case GPIO_PIN_9: // up
 			static uint32_t last_time_9 = 0;
-			if (valid_press(&last_time_9, 50))
-				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_13);
+			if (valid_press(&last_time_9, 50)) {
+				if (current_speed_ms < speed_change+min_delay) current_speed_ms = min_delay+speed_change;
+				// (speed_change+min_delay) instead of doing ...ms-speed_change to ensure nothing goes negative
+				current_speed_ms -= speed_change;
+			}
 			break;
 		case GPIO_PIN_6: // right
 			static uint32_t last_time_6 = 0;
-			if (valid_press(&last_time_6, 50))
-				HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_14);
+			if (valid_press(&last_time_6, 50)) {
+				next_state = (current_state + 1) % n_states;
+			}
 			break;
 		case GPIO_PIN_8: // left
 			static uint32_t last_time_8 = 0;
-				if (valid_press(&last_time_8, 50))
-			HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_12);
+			if (valid_press(&last_time_8, 50)) {
+				next_state = (current_state + n_states - 1) % n_states; // n_states added to make sure it doesn't go negative
+			}
 			break;
 		default:
 			break;
 	}
 
-//    if(GPIO_Pin == GPIO_PIN_0)
-//    {
-//        HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_15);
-//    }
 }
 
 /* USER CODE END 4 */
